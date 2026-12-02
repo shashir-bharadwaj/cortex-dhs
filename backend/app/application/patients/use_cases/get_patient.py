@@ -12,7 +12,8 @@ class GetPatientUseCase:
         self.patient_repository = patient_repository
 
     def execute(self, patient_id: int) -> Patient:
-        patient = self.patient_repository.by_id(patient_id)
+        # GET /patients/{id} returns the vitals list (PatientDetailResponse).
+        patient = self.patient_repository.by_id(patient_id, include_vitals=True)
 
         if not patient:
             raise ResourceNotFoundError(

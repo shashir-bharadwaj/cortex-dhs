@@ -109,9 +109,15 @@ class SQLAlchemyVitalRepository(VitalRepository):
     def create_from_ingestion(
         self,
         data: dict,
+        commit: bool = True,
     ) -> Vital:
         """
         Persist ingestion-generated Vital row.
+
+        With commit=False the row is only added to the session, so the caller
+        can commit it together with related writes (ingestion commits the
+        vital and the latest-vitals snapshot in one transaction). The
+        returned entity then has no id yet.
         """
         vital_model = VitalModel(
             patient_id=data["patient_id"],
@@ -125,7 +131,9 @@ class SQLAlchemyVitalRepository(VitalRepository):
         )
 
         self.db.add(vital_model)
-        self.db.commit()
-        self.db.refresh(vital_model)
+
+        if commit:
+            self.db.commit()
+            self.db.refresh(vital_model)
 
         return VitalMapper.to_domain(vital_model)

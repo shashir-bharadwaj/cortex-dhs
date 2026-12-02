@@ -39,6 +39,7 @@ class PatientRepository(ABC):
     def by_id(
         self,
         patient_id: int,
+        include_vitals: bool = False,
     ) -> Optional[Patient]:
         pass
 

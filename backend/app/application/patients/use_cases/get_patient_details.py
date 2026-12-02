@@ -61,7 +61,14 @@ class GetPatientDetailsUseCase:
         self.fluid_balance_repository = fluid_balance_repository
         self.medication_order_repository = medication_order_repository
 
+    # The details page uses `vitals` only for the Live Trends chart, which
+    # plots the last 30 samples of each series. Ingested rows carry one
+    # metric each (6 metrics), so 300 recent rows cover that with margin.
+    # Returning the full history made the page slower with every reading.
+    TREND_VITALS_LIMIT = 300
+
     def execute(self, patient_id: int) -> dict:
+        # by_id() skips the vitals history; a bounded list is fetched below.
         patient = self.patient_repository.by_id(patient_id)
 
         if not patient:
@@ -71,7 +78,10 @@ class GetPatientDetailsUseCase:
             )
 
         latest_vitals = self.latest_vital_repository.get_by_patient_id(patient_id)
-        vitals = self.vital_repository.list_by_patient_id(patient_id)
+        vitals = self.vital_repository.list_latest_by_patient_id(
+            patient_id,
+            limit=self.TREND_VITALS_LIMIT,
+        )
         alarms = self.alarm_repository.by_patient(patient_id)
         notes = self.clinical_note_repository.list_by_patient_id(patient_id)
 

@@ -44,21 +44,34 @@ class SQLAlchemyPatientRepository(PatientRepository):
 
         return PatientMapper.to_domain(patient_model)
 
-    def by_id(self, patient_id: int) -> Optional[Patient]:
+    def by_id(
+        self,
+        patient_id: int,
+        include_vitals: bool = False,
+    ) -> Optional[Patient]:
         """
         Fetch a patient by ID with related details.
 
         Collection relationships use selectinload to avoid large joined
         result sets when patient detail pages need tab-ready data.
+
+        The full vitals history grows with every ingested measurement
+        (tens of thousands of rows per patient), so it is loaded only when
+        include_vitals=True. Most callers just need the patient record or
+        fetch a bounded vitals list from the vital repository instead.
         """
+        options = [
+            selectinload(PatientModel.timeline),
+            joinedload(PatientModel.bed),
+            joinedload(PatientModel.hospital),
+        ]
+
+        if include_vitals:
+            options.append(selectinload(PatientModel.vitals))
+
         patient_model = (
             self.db.query(PatientModel)
-            .options(
-                selectinload(PatientModel.vitals),
-                selectinload(PatientModel.timeline),
-                joinedload(PatientModel.bed),
-                joinedload(PatientModel.hospital),
-            )
+            .options(*options)
             .filter(PatientModel.id == patient_id)
             .first()
         )

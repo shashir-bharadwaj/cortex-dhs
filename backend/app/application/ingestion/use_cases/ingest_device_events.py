@@ -61,12 +61,16 @@ class IngestDeviceEventsUseCase:
         vital_repository,
         latest_vital_repository,
         alarm_repository,
+        session=None,
     ):
         self.bed_repository = bed_repository
         self.patient_repository = patient_repository
         self.vital_repository = vital_repository
         self.latest_vital_repository = latest_vital_repository
         self.alarm_repository = alarm_repository
+        # Shared DB session of the repositories; used to roll back a failed
+        # event so the rest of the batch can still be persisted.
+        self.session = session
 
     async def execute(
         self,
@@ -114,15 +118,29 @@ class IngestDeviceEventsUseCase:
         failed = 0
         messages: list = []
 
+        # Per-batch caches. A batch carries several metrics for each bed, so
+        # resolve each bed/patient once instead of once per event, and carry
+        # each patient's latest snapshot forward in memory instead of
+        # re-reading it for every metric.
+        bed_cache: dict = {}
+        patient_cache: dict = {}
+        self._snapshot_cache = {}
+
         for event in events:
             try:
-                bed = self._resolve_bed(event)
+                bed_code = event.source.bed_id
+
+                if bed_code not in bed_cache:
+                    bed_cache[bed_code] = self._resolve_bed(event)
+                bed = bed_cache[bed_code]
 
                 if not bed:
                     failed += 1
                     continue
 
-                patient = self._resolve_patient(bed)
+                if bed.id not in patient_cache:
+                    patient_cache[bed.id] = self._resolve_patient(bed)
+                patient = patient_cache[bed.id]
 
                 if not patient:
                     failed += 1
@@ -162,6 +180,12 @@ class IngestDeviceEventsUseCase:
 
             except Exception:
                 failed += 1
+                # A failed flush/commit leaves the session unusable; without a
+                # rollback every later event in the batch would fail too.
+                if self.session is not None:
+                    self.session.rollback()
+                # The snapshot cache may now be ahead of the database.
+                self._snapshot_cache = {}
 
         summary = {
             "received": received,
@@ -235,17 +259,25 @@ class IngestDeviceEventsUseCase:
 
         vital_data[metric_field] = event.metric.value
 
+        # Not committed here: the upsert below commits the vital row and the
+        # snapshot together, so they can't disagree and each event costs
+        # one commit instead of two.
         self.vital_repository.create_from_ingestion(
-            vital_data
+            vital_data,
+            commit=False,
         )
 
         # Preserve previous snapshot values for metrics that are
         # not present in the current incoming measurement.
-        existing_snapshot = (
-            self.latest_vital_repository.get_by_patient_id(
-                patient.id
+        snapshot_cache = getattr(self, "_snapshot_cache", {})
+        if patient.id in snapshot_cache:
+            existing_snapshot = snapshot_cache[patient.id]
+        else:
+            existing_snapshot = (
+                self.latest_vital_repository.get_by_patient_id(
+                    patient.id
+                )
             )
-        )
 
         latest_vital = LatestVital(
             patient_id=patient.id,
@@ -302,6 +334,7 @@ class IngestDeviceEventsUseCase:
         self.latest_vital_repository.upsert(
             latest_vital
         )
+        snapshot_cache[patient.id] = latest_vital
 
         message = (
             bed.icu_unit_id,

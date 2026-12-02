@@ -1,5 +1,7 @@
 from typing import List
 
+from sqlalchemy import inspect as sa_inspect
+
 from app.domain.entities.patient import Patient
 from app.infrastructure.database.mappers.vital_mapper import VitalMapper
 from app.infrastructure.database.models.patient import PatientModel
@@ -17,18 +19,27 @@ class PatientMapper:
     ) -> Patient:
         """
         Convert Patient SQLAlchemy model -> domain entity.
+
+        The vitals/timeline collections are mapped only when the query
+        already loaded them (e.g. by_id() uses selectinload). Touching an
+        unloaded relationship would lazy-load the patient's ENTIRE vitals
+        history -- tens of thousands of rows once live ingestion has run --
+        and this mapper is called per ingested event and per row of the
+        patient list, which made the API progressively slower and left
+        transactions open while those loads ran.
         """
+        unloaded = sa_inspect(patient_model).unloaded
 
         vitals = []
 
-        if getattr(patient_model, "vitals", None):
+        if "vitals" not in unloaded and patient_model.vitals:
             vitals = VitalMapper.to_domain_list(
                 patient_model.vitals
             )
 
         timeline = []
 
-        if getattr(patient_model, "timeline", None):
+        if "timeline" not in unloaded and patient_model.timeline:
             timeline = [
                 {
                     "id": event.id,

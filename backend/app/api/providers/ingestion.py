@@ -49,4 +49,5 @@ class IngestionProvider:
             vital_repository=SQLAlchemyVitalRepository(db),
             latest_vital_repository=SQLAlchemyLatestVitalRepository(db),
             alarm_repository=SQLAlchemyAlarmRepository(db),
+            session=db,
         )
