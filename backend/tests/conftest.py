@@ -15,14 +15,18 @@ os.environ.setdefault("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
 
 from app.db.database import Base, get_db
 from app.domain.enums.auth import ShiftType, UserRole
+from app.domain.enums.permission import PermissionAction, PermissionModule
 from app.infrastructure.database import models  # noqa: F401
 from app.infrastructure.database.models.alarm import AlarmModel
-from app.infrastructure.database.models.device import DeviceModel
+from app.infrastructure.database.models.bed import BedMasterModel
+from app.infrastructure.database.models.device_master import DeviceMasterModel
 from app.infrastructure.database.models.hospital import HospitalModel
 from app.infrastructure.database.models.hospital_unit import HospitalUnitModel
+from app.infrastructure.database.models.icu_unit_master import ICUUnitMasterModel
 from app.infrastructure.database.models.patient import PatientModel
-from app.infrastructure.database.models.patient_device import PatientDevice
+from app.infrastructure.database.models.permission import PermissionModel
 from app.infrastructure.database.models.role import RoleModel
+from app.infrastructure.database.models.role_permission import RolePermissionModel
 from app.infrastructure.database.models.timeline import TimelineEventModel
 from app.infrastructure.database.models.user import UserModel
 from app.infrastructure.database.models.vital import VitalModel
@@ -135,6 +139,19 @@ def roles(db_session):
         db_session.add(model)
         db_session.flush()
         items[role.value] = model
+
+    # Endpoints are guarded by role permissions stored in the DB; give the
+    # ADMIN role every module/action so tests exercise behaviour, not RBAC.
+    admin_role = items[UserRole.ADMIN.value]
+    for module in PermissionModule:
+        for action in PermissionAction:
+            permission = PermissionModel(module=module.value, action=action.value)
+            db_session.add(permission)
+            db_session.flush()
+            db_session.add(
+                RolePermissionModel(role_id=admin_role.id, permission_id=permission.id)
+            )
+
     db_session.commit()
     return items
 
@@ -191,7 +208,7 @@ def admin_user(db_session, roles, hospital):
 def auth_headers(client, admin_user):
     response = client.post(
         "/api/v1/auth/login",
-        json={"userId": "admin", "password": "admin"},
+        json={"email": admin_user.email, "password": "admin"},
     )
     assert response.status_code == 200, response.text
     token = response.json()["token"]
@@ -199,20 +216,56 @@ def auth_headers(client, admin_user):
 
 
 @pytest.fixture()
-def patient(db_session, hospital):
+def icu_unit(db_session):
+    model = ICUUnitMasterModel(
+        icu_name="MICU-TEST",
+        type="MICU",
+        department="Critical Care",
+        beds=10,
+        status="ACTIVE",
+    )
+    db_session.add(model)
+    db_session.commit()
+    db_session.refresh(model)
+    return model
+
+
+@pytest.fixture()
+def bed(db_session, icu_unit):
+    model = BedMasterModel(
+        bed_id="B1",
+        icu_unit_id=icu_unit.id,
+        bed_type="ICU",
+        department="Critical Care",
+        ward="MICU",
+        floor="1",
+        room="101",
+        cleaning_status="CLEAN",
+        maintenance_status="OK",
+        operational_status="OCCUPIED",
+    )
+    db_session.add(model)
+    db_session.commit()
+    db_session.refresh(model)
+    return model
+
+
+@pytest.fixture()
+def patient(db_session, hospital, bed):
     model = PatientModel(
+        mrn="MRN-TEST-001",
+        cr_number="CR-TEST-001",
         name="Test Patient",
         age=44,
         gender="MALE",
-        bed_id="B1",
+        bed_id=bed.id,
         diagnosis="Pneumonia",
         weight=70.0,
         height=170.0,
         blood_group="O+",
         doctor="Dr Test",
         admission_time=datetime.utcnow(),
-        icu_unit="MICU",
-        hospital_id=str(hospital.id),
+        hospital_id=hospital.id,
         status="admitted",
         history=["Admitted for test"],
         comorbidities=["Hypertension"],
@@ -224,27 +277,15 @@ def patient(db_session, hospital):
 
 
 @pytest.fixture()
-def device(db_session):
-    model = DeviceModel(
-        name="Bedside Monitor",
-        serial_number="MON-TEST-001",
-        type="MONITOR",
-        status="ONLINE",
-        last_sync=datetime.utcnow(),
-        location="MICU-B1",
-    )
-    db_session.add(model)
-    db_session.commit()
-    db_session.refresh(model)
-    return model
-
-
-@pytest.fixture()
-def patient_device(db_session, patient, device):
-    model = PatientDevice(
-        patient_id=patient.id,
-        device_id=device.id,
-        assigned_at=datetime.utcnow(),
+def device(db_session, bed):
+    model = DeviceMasterModel(
+        device_type="Monitor",
+        manufacturer="Generic",
+        model="M100",
+        serial="MON-TEST-001",
+        bed_id=bed.id,
+        ip_address="10.0.0.5",
+        status="ACTIVE",
     )
     db_session.add(model)
     db_session.commit()
@@ -285,12 +326,12 @@ def timeline_event(db_session, patient):
 
 
 @pytest.fixture()
-def alarm(db_session, patient, device):
+def alarm(db_session, patient, bed, device):
     model = AlarmModel(
         patient_id=patient.id,
         patient_name=patient.name,
-        bed_id=patient.bed_id,
-        device=device.name,
+        bed_id=bed.bed_id,
+        device=device.device_type,
         message="SpO2 warning",
         severity="Warning",
         acknowledged=False,

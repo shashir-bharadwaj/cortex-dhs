@@ -1,3 +1,4 @@
+from app.core.errors.exceptions import ResourceNotFoundError
 from app.domain.entities.user import User
 
 
@@ -10,19 +11,29 @@ class UpdateShiftUseCase:
         self.user_repository = user_repository
 
     def execute(self, current_user, payload):
+        # current_user is the slim AuthenticatedUser from the auth
+        # dependency; load the full record so no profile fields are lost.
+        existing = self.user_repository.by_id(current_user.id)
+
+        if not existing:
+            raise ResourceNotFoundError(
+                message="User not found.",
+                meta={"user_id": current_user.id},
+            )
+
         updated_user = User(
-            id=current_user.id,
-            user_id=current_user.user_id,
-            first_name=current_user.first_name,
-            last_name=current_user.last_name,
-            email=current_user.email,
-            password_hash=current_user.password_hash,
-            role_id=current_user.role_id,
-            role=current_user.role,
-            hospital_id=current_user.hospital_id,
+            id=existing.id,
+            user_id=existing.user_id,
+            first_name=existing.first_name,
+            last_name=existing.last_name,
+            email=existing.email,
+            password_hash=existing.password_hash,
+            role_id=existing.role_id,
+            role=existing.role,
+            hospital_id=existing.hospital_id,
             unit_id=payload.unitId,
             shift=payload.shift,
-            is_active=current_user.is_active,
+            is_active=existing.is_active,
         )
         
         return self.user_repository.update(updated_user)

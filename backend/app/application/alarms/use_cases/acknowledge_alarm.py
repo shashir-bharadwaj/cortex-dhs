@@ -11,7 +11,11 @@ class AcknowledgeAlarmUseCase:
     def __init__(self, alarm_repository: AlarmRepository):
         self.alarm_repository = alarm_repository
 
-    def execute(self, alarm_id: int) -> Alarm:
+    def execute(
+        self,
+        alarm_id: int,
+        acknowledged_by: str | None = None,
+    ) -> Alarm:
         alarm = self.alarm_repository.by_id(alarm_id)
 
         if not alarm:
@@ -20,4 +24,7 @@ class AcknowledgeAlarmUseCase:
                 meta={"alarm_id": alarm_id},
             )
 
-        return self.alarm_repository.acknowledge(alarm_id)
+        alarm.acknowledged = True
+        alarm.acknowledged_by = acknowledged_by
+
+        return self.alarm_repository.save(alarm)

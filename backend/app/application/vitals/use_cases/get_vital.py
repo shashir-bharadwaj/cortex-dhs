@@ -12,7 +12,7 @@ class GetVitalUseCase:
         self.vital_repository = vital_repository
 
     def execute(self, vital_id: int) -> Vital:
-        vital = self.vital_repository.by_id(vital_id)
+        vital = self.vital_repository.get_by_id(vital_id)
 
         if not vital:
             raise ResourceNotFoundError(

@@ -12,5 +12,16 @@ class GetPatientAlarmsUseCase:
     def __init__(self, alarm_repository: AlarmRepository):
         self.alarm_repository = alarm_repository
 
-    def execute(self, patient_id: int) -> List[Alarm]:
-        return self.alarm_repository.list_by_patient(patient_id)
+    def execute(
+        self,
+        patient_id: int,
+        acknowledged: bool | None = None,
+    ) -> List[Alarm]:
+        """
+        Return the patient's alarms, newest first, optionally filtered by
+        acknowledged state.
+        """
+        return self.alarm_repository.by_patient(
+            patient_id,
+            acknowledged=acknowledged,
+        )

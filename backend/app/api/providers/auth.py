@@ -41,8 +41,14 @@ class AuthProvider:
         )
 
     @staticmethod
-    def current_user_use_case() -> GetCurrentUserUseCase:
-        return GetCurrentUserUseCase()
+    def current_user_use_case(
+        user_repository=Depends(
+            RepositoryProvider.get_user_repository
+        ),
+    ) -> GetCurrentUserUseCase:
+        return GetCurrentUserUseCase(
+            user_repository=user_repository
+        )
 
     @staticmethod
     def authenticated_user(
